@@ -18,6 +18,7 @@ import sys
 from collections import Counter
 
 import captain_tests
+import elite_compare
 import fetch_data
 import optimize_squad as opt
 
@@ -232,6 +233,7 @@ def _main(argv: list[str] | None = None) -> int:
     print(review_results(args.team_id, bootstrap, finished))
     print(captain_tests.report(args.team_id, bootstrap, finished, args.log))
     print(transfer_backtest(args.team_id, bootstrap, finished))
+    print(elite_compare.report(args.team_id, bootstrap, finished))
     if os.path.exists(args.log):
         print(review_projections(args.log, args.team_id, bootstrap, finished))
     else:

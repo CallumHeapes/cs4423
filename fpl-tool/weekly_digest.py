@@ -69,6 +69,7 @@ def _f(v, default: float = 0.0) -> float:
 CAPTAIN_FORM_FLOOR = 0.5  # a cold streak can halve a captain's value, not zero it
 CAPTAIN_OPP_WEIGHT = 0.5   # weight on the opponent's recent goals conceded
 CAPTAIN_TOP_WEIGHT = 0.5   # weight on top managers' captain share last gameweek
+ELITE_WEIGHT = 10.0        # transfer rank bonus per 100% top-50 ownership (untested)
 
 
 def _cap_key(p: opt.Player, el: dict) -> float:
@@ -135,13 +136,15 @@ def price_drop_risk(el: dict) -> bool:
 
 
 def suggest_replacements(p: opt.Player, players: list[opt.Player], my_ids: set[int],
-                         bank: int, club_counts: Counter, n: int = 2
-                         ) -> list[opt.Player]:
-    """Budget-matched, rule-legal upgrades for a flagged player.
+                         bank: int, club_counts: Counter, n: int = 2,
+                         elite: dict[int, float] | None = None) -> list[opt.Player]:
+    """Budget-matched, rule-legal upgrades for a flagged player, ranked by projected
+    score plus a bonus for top-50 ownership (the consensus the elite already back).
 
     Budget = player's current price (approx sale value) + bank. Respects the
     max-3-per-club rule after accounting for the outgoing player.
     """
+    elite = elite or {}
     budget = p.cost + bank
     out = []
     for q in players:
@@ -154,7 +157,7 @@ def suggest_replacements(p: opt.Player, players: list[opt.Player], my_ids: set[i
         if q.team_id != p.team_id and club_counts.get(q.team_id, 0) >= 3:
             continue
         out.append(q)
-    out.sort(key=lambda q: -q.score)
+    out.sort(key=lambda q: -(q.score + ELITE_WEIGHT * elite.get(q.id, 0.0)))
     return out[:n]
 
 
@@ -535,6 +538,10 @@ def build_digest(*, team_id: int, horizon: int, free_transfers: int,
     my_players = [by_id[i] for i in my_pick_ids if i in by_id]
     club_counts = Counter(p.team_id for p in my_players)
 
+    print(f"Reading top managers' squads and captains from the top {template_top_n} "
+          "managers...", file=sys.stderr)
+    elite, cap_share, n_elite = elite_ownership(template_top_n, current_gw)
+
     # Flag (real points concerns) + suggest; price drops tracked separately.
     flagged = []
     price_watch = []
@@ -544,7 +551,7 @@ def build_digest(*, team_id: int, horizon: int, free_transfers: int,
             # Don't suggest replacements for availability-flagged players.
             has_availability_flag = any("availability:" in r for r in reasons)
             suggestions = [] if has_availability_flag else suggest_replacements(
-                p, players, my_ids, bank, club_counts)
+                p, players, my_ids, bank, club_counts, elite=elite)
             flagged.append((p, reasons, suggestions))
         if price_drop_risk(el_by_id.get(p.id, {})):
             price_watch.append(p)
@@ -553,9 +560,6 @@ def build_digest(*, team_id: int, horizon: int, free_transfers: int,
     # conceded and how many top managers captained each player last gameweek (both
     # known before the deadline). Captains must be attackers with a fixture and
     # no doubt or form dip; the weights are untested, so they stay modest.
-    print(f"Reading top managers' captains from the top {template_top_n} managers...",
-          file=sys.stderr)
-    elite, cap_share, n_elite = elite_ownership(template_top_n, current_gw)
     conceded = recent_goals_conceded(fixtures, current_gw)
     opp_of = next_opponents(fixtures, next_gw)
 
@@ -622,7 +626,7 @@ def build_digest(*, team_id: int, horizon: int, free_transfers: int,
                    extra=template_md + "\n" + price_md + "\n" + radar_md + "\n" + chip_md,
                    perf_md=perf_md, lineup_md=lineup_md,
                    strength_source=strength_source, n_strength=len(elo_by_team),
-                   cap_detail=cap_detail)
+                   cap_detail=cap_detail, elite=elite)
 
 
 def _render_template(holes, n_elite) -> str:
@@ -662,8 +666,10 @@ def _render_template(holes, n_elite) -> str:
 def _render(entry, next_gw, bank, squad_value, free_transfers, available_chips,
             my_players, flagged, captain, vice, current_cap, weight, horizon,
             el_by_id, extra="", perf_md="", lineup_md="",
-            strength_source="FPL/neutral", n_strength=0, cap_detail=None) -> str:
+            strength_source="FPL/neutral", n_strength=0, cap_detail=None,
+            elite=None) -> str:
     cap_detail = cap_detail or {}
+    elite = elite or {}
     # Defensive: never let a non-string section crash the whole digest.
     extra = extra if isinstance(extra, str) else ("" if extra is None else str(extra))
     perf_md = perf_md if isinstance(perf_md, str) else ("" if perf_md is None else str(perf_md))
@@ -727,7 +733,8 @@ def _render(entry, next_gw, bank, squad_value, free_transfers, available_chips,
                     money = ("free swap" if cost_diff <= 0 else f"+£{cost_diff:.1f}m")
                     out.append(f"  - → **{q.name} ({q.team_short}, £{q.cost_m:.1f}m)** "
                                f"— +{delta:.1f} projected over {horizon} GWs, {money}, "
-                               f"form {_f(el.get('form')):.1f}, own {q.selected_by:.1f}%")
+                               f"form {_f(el.get('form')):.1f}, own {q.selected_by:.1f}%, "
+                               f"top-50 own {elite.get(q.id, 0.0) * 100:.0f}%")
             else:
                 out.append("  - _No budget-matched upgrade found — hold, or free up "
                            "funds elsewhere._")

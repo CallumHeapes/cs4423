@@ -156,6 +156,28 @@ def transfer_backtest(team_id: int, bootstrap: dict, finished: list[int]) -> str
         buy = max(pool, key=lambda i: recent(idx, i))
         rule.append(pts(gw, buy) - pts(gw, sell))
 
+    top_ids = fetch_data.get_top_manager_ids(50)
+    owned_share: dict[int, dict[int, float]] = {}
+    for gw in finished:
+        top = fetch_data.get_manager_picks_bulk(top_ids, gw)
+        counts = Counter(pk["element"] for p in top.values() for pk in p["picks"])
+        n_top = max(len(top), 1)
+        owned_share[gw] = {i: c / n_top for i, c in counts.items()}
+
+    consensus_rule: list[float] = []
+    for idx in range(3, len(finished)):
+        gw = finished[idx]
+        squad = picks[gw]
+        sell = min(squad, key=lambda i: recent(idx, i))
+        prev_share = owned_share[finished[idx - 1]]
+        pool = [i for i in pos_of if pos_of[i] == pos_of[sell] and i not in squad
+                and cost_of[i] <= cost_of[sell] + 10]
+        if not pool:
+            continue
+        consensus = [i for i in pool if prev_share.get(i, 0.0) >= 0.2] or pool
+        buy = max(consensus, key=lambda i: recent(idx, i))
+        consensus_rule.append(pts(gw, buy) - pts(gw, sell))
+
     def row(name: str, gains: list[float]) -> str:
         if not gains:
             return f"| {name} | 0 | — | — |"
@@ -170,6 +192,7 @@ def transfer_backtest(team_id: int, bootstrap: dict, finished: list[int]) -> str
            "|------|-------|-----------------|----------|",
            row("Your actual transfers (next 3 GWs)", actual),
            row("Rule: sell weakest, buy best same-position form", rule),
+           row("Rule: as above, but only players the top 50 own (20%+)", consensus_rule),
            ""]
     return "\n".join(out)
 
